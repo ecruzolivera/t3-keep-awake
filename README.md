@@ -53,7 +53,9 @@ Remote work is excluded where T3 identifies it. T3 does not expose every kind of
 activity: anonymous remote subagents can look local, and an awaited dev server
 can look like a finite process. See [protocol and detection limits](docs/protocol.md).
 
-Screen locking and display sleep continue normally. The sleep inhibitor **can
+With the DMS plugin installed, active local work also pauses DMS idle timers,
+keeping an unlocked screen from automatically locking or turning off. Without
+the plugin, screen locking and display sleep continue normally. The sleep inhibitor **can
 also block manual or lid-triggered suspend**, and may interfere with emergency
 suspend if the power manager honors it. No power settings are changed. Stop the
 companion before intentionally suspending:
@@ -102,6 +104,15 @@ t3-keep-awake install-indicator
 ```
 
 Click the badge for activity counts and sleep-protection status.
+
+While local work runs, the plugin pauses DMS idle timers.
+Full idle timeouts restart when work stops, the companion disconnects, or its
+status becomes stale (after five seconds). Input alerts do not interrupt this
+while other work continues. Observe mode does not pause timers. Already locked
+sessions and powered-off displays are left alone.
+
+The plugin temporarily overrides DMS's idle monitoring switch and restores its
+previous value or binding on release, including when the plugin is unloaded.
 
 | Badge | Meaning |
 | --- | --- |

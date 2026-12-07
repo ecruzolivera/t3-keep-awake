@@ -39,6 +39,10 @@ Item {
         repeat: true
         onTriggered: statusFile.reload()
     }
+    Loader {
+        active: !root.stopped && root.snapshot.pauseIdle === true
+        source: "T3IdlePause.qml"
+    }
     IpcHandler {
         target: "t3-keep-awake"
         function status(): string { return JSON.stringify(root.snapshot); }

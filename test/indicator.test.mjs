@@ -27,6 +27,20 @@ test('indicator mirrors Herdr priorities while exposing missing sleep protection
   assert.equal(view(value({ connected: false })).state, 'unknown');
   assert.equal(view(value({ activeThreads: 1, observing: true })).state, 'unknown');
 });
+test('idle pauses follow live work independently of badge color and inhibitor health', () => {
+  for (const overrides of [
+    { activeThreads: 1, held: true, threadStates: counts({ working: 1 }) },
+    { activeThreads: 1, held: true, threadStates: counts({ blocked: 1 }) },
+    { activeThreads: 1, held: false },
+  ]) assert.equal(view(value(overrides)).pauseIdle, true);
+  for (const overrides of [
+    {}, { threadStates: counts({ blocked: 1 }) },
+    { activeThreads: 1, held: true, connected: false },
+    { activeThreads: 1, held: true, observing: true },
+    { activeThreads: 1, held: true, updatedAt: '2000-01-01' },
+  ]) assert.equal(view(value(overrides)).pauseIdle, false);
+  assert.equal(ui.snapshot('broken', Date.now(), 5000).pauseIdle, false);
+});
 test('live roster stays yellow while work runs alongside completed and idle threads', () => {
   const result = view(value({ activeThreads: 3, held: true, threadStates: counts({ working: 3, done: 28, idle: 72 }) }));
   assert.equal(result.state, 'working');
@@ -131,12 +145,24 @@ test('real QML monitor follows atomic status updates, deletion, recovery and sta
   try { await readFile('/usr/bin/qs'); } catch { t.skip('Quickshell is not installed'); return; }
   const root = await mkdtemp(join(tmpdir(), 't3-indicator-qml-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const file of ['T3Monitor.qml', 'IndicatorState.js', 'StatusLocation.js']) await writeFile(join(root, file), await readFile(new URL('../plugins/dms-t3-keep-awake/' + file, import.meta.url)));
+  for (const file of ['T3Monitor.qml', 'T3IdlePause.qml', 'IndicatorState.js', 'StatusLocation.js']) await writeFile(join(root, file), await readFile(new URL('../plugins/dms-t3-keep-awake/' + file, import.meta.url)));
+  // Exercise the actual daemon and pause component against a DMS service double.
+  const services = join(root, 'qs/Services');
+  await mkdir(services, { recursive: true });
+  await writeFile(join(services, 'qmldir'), 'module qs.Services\nsingleton IdleService 1.0 IdleService.qml\n');
+  await writeFile(join(services, 'IdleService.qml'), `pragma Singleton
+import QtQuick
+QtObject {
+    property bool isShellLocked: false
+    property bool monitorsOff: false
+    property bool enabled: true
+    onEnabledChanged: console.log(enabled ? "T3_IDLE_RESUMED" : "T3_IDLE_PAUSED")
+}`);
   const statusPath = join(root, 'status.json');
   const publish = async data => { await writeFile(statusPath + '.new', JSON.stringify(data)); await rename(statusPath + '.new', statusPath); };
   await publish(value({ activeThreads: 1, held: true, threadStates: counts({ working: 1 }) }));
   await writeFile(join(root, 'shell.qml'), `import QtQuick\nimport Quickshell\nItem { T3Monitor { statusPath: ${JSON.stringify(statusPath)}; refreshMs: 30; staleMs: 400; onSnapshotChanged: console.log("T3_STATE:"+JSON.stringify(snapshot)) } Timer { interval: 3500; running: true; onTriggered: Qt.quit() } }`);
-  const process = spawn('/usr/bin/qs', ['--no-color', '-p', join(root, 'shell.qml')], { env: { ...globalThis.process.env, QT_QPA_PLATFORM: 'offscreen', QT_LOGGING_RULES: 'qml.debug=true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const process = spawn('/usr/bin/qs', ['--no-color', '-p', join(root, 'shell.qml')], { env: { ...globalThis.process.env, QML_IMPORT_PATH: root, QT_QPA_PLATFORM: 'offscreen', QT_LOGGING_RULES: 'qml.debug=true' }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => process.kill('SIGTERM'));
   let output = ''; let step = 0; let pending = Promise.resolve(); let buffered = '';
   const receive = bytes => {
@@ -156,5 +182,67 @@ test('real QML monitor follows atomic status updates, deletion, recovery and sta
   process.stdout.on('data', receive); process.stderr.on('data', receive);
   await once(process, 'exit'); await pending;
   assert.equal(step, 5, output);
+  assert.equal((output.match(/T3_IDLE_PAUSED/g) ?? []).length, 1, output);
+  assert.equal((output.match(/T3_IDLE_RESUMED/g) ?? []).length, 1, output);
+  assert.equal(output.includes('TypeError'), false, output);
+});
+
+test('idle pause restores existing bindings and releases on lock, display-off and unload', { timeout: 10000 }, async t => {
+  try { await readFile('/usr/bin/qs'); } catch { t.skip('Quickshell is not installed'); return; }
+  const root = await mkdtemp(join(tmpdir(), 't3-idle-pause-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'T3IdlePause.qml'), await readFile(new URL('../plugins/dms-t3-keep-awake/T3IdlePause.qml', import.meta.url)));
+  const services = join(root, 'qs/Services');
+  await mkdir(services, { recursive: true });
+  await writeFile(join(services, 'qmldir'), 'module qs.Services\nsingleton IdleService 1.0 IdleService.qml\n');
+  await writeFile(join(services, 'IdleService.qml'), `pragma Singleton
+import QtQuick
+QtObject {
+    property bool configured: true
+    property bool enabled: configured
+    property bool isShellLocked: false
+    property bool monitorsOff: false
+}`);
+  await writeFile(join(root, 'shell.qml'), `import QtQuick
+import Quickshell
+import qs.Services
+Item {
+    Loader { id: pause; source: "T3IdlePause.qml" }
+    property int step: 0
+    function check(expected) {
+        if (IdleService.enabled !== expected) {
+            console.log("PAUSE_FAILURE:" + step);
+            Qt.quit();
+        }
+    }
+    Timer {
+        interval: 40; running: true; repeat: true
+        onTriggered: {
+            switch (step++) {
+            case 0: check(false); IdleService.isShellLocked = true; break;
+            case 1: check(true); IdleService.isShellLocked = false; break;
+            case 2: check(false); IdleService.monitorsOff = true; break;
+            case 3: check(true); IdleService.monitorsOff = false; break;
+            case 4: check(false); pause.active = false; break;
+            case 5: check(true); IdleService.configured = false; break;
+            case 6: check(false); pause.active = true; break;
+            case 7: check(false); pause.active = false; break;
+            case 8: check(false); IdleService.configured = true; break;
+            case 9: check(true); console.log("PAUSE_SUCCESS"); Qt.quit(); break;
+            }
+        }
+    }
+}`);
+  const child = spawn('/usr/bin/qs', ['--no-color', '-p', join(root, 'shell.qml')], {
+    env: { ...process.env, QML_IMPORT_PATH: root, QT_QPA_PLATFORM: 'offscreen', QT_LOGGING_RULES: 'qml.debug=true' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => child.kill('SIGTERM'));
+  let output = '';
+  child.stdout.on('data', bytes => { output += bytes; });
+  child.stderr.on('data', bytes => { output += bytes; });
+  await once(child, 'exit');
+  assert.ok(output.includes('PAUSE_SUCCESS'), output);
+  assert.equal(output.includes('PAUSE_FAILURE'), false, output);
   assert.equal(output.includes('TypeError'), false, output);
 });

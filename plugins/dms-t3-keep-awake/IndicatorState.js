@@ -1,5 +1,5 @@
 function unavailable(message) {
-    return { state: "unknown", filled: false, available: false, counts: null,
+    return { state: "unknown", filled: false, available: false, pauseIdle: false, counts: null,
         label: message, protection: "Sleep protection unconfirmed", detail: "", legacy: false };
 }
 
@@ -37,7 +37,7 @@ function snapshot(text, now, staleMs) {
     else if (counts.done > 0) { state = "done"; label = "T3 work completed"; }
     else if (counts.idle > 0 || legacy) { state = "idle"; label = "T3 is idle"; }
     return { state: state, label: label, protection: protection, counts: counts, legacy: legacy,
-        available: value.connected, filled: ["working", "blocked", "done", "error"].indexOf(state) !== -1,
+        available: value.connected, pauseIdle: value.connected && !value.observing && value.activeThreads > 0, filled: ["working", "blocked", "done", "error"].indexOf(state) !== -1,
         detail: legacy ? "Upgrade the companion for waiting/completed thread counts." : "Archived and settled threads are excluded from idle/completed counts." };
 }
 
