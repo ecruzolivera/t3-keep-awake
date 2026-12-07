@@ -24,3 +24,13 @@ export class FakeSocket extends EventTarget {
   close() { this.readyState = 3; this.dispatchEvent(new Event('close')); }
 }
 export const turn = () => new Promise(resolve => setImmediate(resolve));
+// Independent RFC 9449 check of a DPoP proof, mirroring T3's verifyDpopProof.
+import { createHash, createPublicKey, verify } from 'node:crypto';
+export function checkProof(proof, { method, url, accessToken }) {
+  const [header, payload, signature] = proof.split('.');
+  const h = JSON.parse(Buffer.from(header, 'base64url')); const p = JSON.parse(Buffer.from(payload, 'base64url'));
+  if (h.typ !== 'dpop+jwt' || h.alg !== 'ES256' || h.jwk.d !== undefined) return false;
+  if (p.htm !== method || p.htu !== url || !p.jti || Math.abs(p.iat - Date.now() / 1000) > 300) return false;
+  if ((p.ath ?? null) !== (accessToken ? createHash('sha256').update(accessToken).digest('base64url') : null)) return false;
+  return verify('sha256', Buffer.from(`${header}.${payload}`), { key: createPublicKey({ key: h.jwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
+}

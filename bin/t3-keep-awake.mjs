@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { release, platform } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { paths, localServer, loadSettings, readPrivate, writePrivate, validateConfig, privateDirectory } from '../lib/config.mjs';
-import { pair, descriptor, verifySession } from '../lib/auth.mjs';
+import { pair, descriptor, freshCredential, verifySession } from '../lib/auth.mjs';
 import { Inhibitor, ObserveInhibitor } from '../lib/inhibitor.mjs';
 import { runDaemon } from '../lib/daemon.mjs';
 import { AppError, safeError } from '../lib/errors.mjs';
@@ -83,6 +83,7 @@ async function main() {
         if (values.observe) console.error('Observe mode: sleep inhibition is simulated.');
         await runDaemon({ config, credential, inhibitor: values.observe ? new ObserveInhibitor() : new Inhibitor(), signal: controller.signal,
           log: message => console.error(values.observe ? `[observe] ${message}` : message),
+          saveCredential: value => writePrivate(p.config, 'credentials.json', value),
           status: value => writePrivate(p.state, 'status.json', { ...value, held: !values.observe && value.held, observing: !!values.observe, pid: process.pid, startTime }) });
       } finally {
         process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop);
@@ -121,7 +122,7 @@ async function main() {
         const environment = await descriptor(server);
         output.serverVersion = environment.serverVersion;
         output.protocolVersion = environment.orchestrationProtocolVersion;
-        if (settings && settings.config.server === server) { await verifySession(server, settings.credential); output.readOnlySessionValid = true; }
+        if (settings && settings.config.server === server) { await verifySession(server, await freshCredential(server, settings.credential)); output.readOnlySessionValid = true; output.automaticRenewal = !!settings.credential.dpopKey; }
       }
       console.log(JSON.stringify(output, null, 2));
       break;

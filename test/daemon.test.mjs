@@ -84,3 +84,21 @@ test('inhibitor loss is unrecoverable in current process and triggers cleanup', 
   await assert.rejects(context.running, { code: 'inhibitor' });
   assert.equal(context.inhibitor.active, false);
 });
+test('daemon renews DPoP tokens before connecting and while connected, persisting each renewal', async t => {
+  const start = FakeSocket.instances.length;
+  const saved = []; const verified = [];
+  let issued = 0;
+  const context = setup(t, {
+    credential: { environmentId: 'env', dpopKey: { d: 'key' }, accessToken: 'expired', expiresAt: 0 },
+    verify: async (server, value) => { verified.push(value.accessToken); },
+    // Each renewal is due immediately, so the ticker keeps renewing an open socket.
+    refresh: async (server, value) => value.expiresAt > Date.now() ? value : { ...value, accessToken: `renewed-${++issued}`, expiresAt: Date.now() + 20 },
+    saveCredential: async value => { saved.push(value.accessToken); },
+  });
+  await until(() => FakeSocket.instances.length > start);
+  assert.equal(verified[0], 'renewed-1');
+  // The 500 ms ticker renews while the socket stays open.
+  await until(() => saved.length >= 2);
+  assert.deepEqual(saved.slice(0, 2), ['renewed-1', 'renewed-2']);
+  assert.equal(context.logs.some(line => line.includes('Pairing expired')), false);
+});

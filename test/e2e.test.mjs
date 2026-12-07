@@ -36,13 +36,13 @@ test('installed-style CLI pairs, observes real HTTP/WebSocket traffic, writes pr
     } else if (req.url === '/oauth/token') {
       assert.equal(new URLSearchParams(body).get('scope'), 'orchestration:read');
       assert.equal(new URLSearchParams(body).get('subject_token'), 'PRIVATE-BOOTSTRAP');
-      res.end(JSON.stringify({ access_token: 'PRIVATE-ACCESS', token_type: 'Bearer', expires_in: 1000, scope: 'orchestration:read' }));
+      res.end(JSON.stringify({ access_token: 'PRIVATE-ACCESS', token_type: 'DPoP', expires_in: 1000, scope: 'orchestration:read' }));
     } else if (req.url === '/api/auth/session') {
-      assert.equal(req.headers.authorization, 'Bearer PRIVATE-ACCESS');
+      assert.equal(req.headers.authorization, 'DPoP PRIVATE-ACCESS'); assert.ok(req.headers.dpop);
       res.end(JSON.stringify({ authenticated: true, permissions: ['orchestration:read'] }));
     } else if (req.url === '/api/auth/websocket-ticket/rpc') {
       assert.equal(req.method, 'POST');
-      assert.equal(req.headers.authorization, 'Bearer PRIVATE-ACCESS');
+      assert.equal(req.headers.authorization, 'DPoP PRIVATE-ACCESS'); assert.ok(req.headers.dpop);
       res.end(JSON.stringify({ ticket: 'PRIVATE-TICKET', expiresAt: new Date(Date.now() + 60000).toISOString() }));
     } else { res.statusCode = 404; res.end('{}'); }
   });
@@ -52,6 +52,7 @@ test('installed-style CLI pairs, observes real HTTP/WebSocket traffic, writes pr
     assert.equal(url.pathname, '/ws');
     assert.equal(url.searchParams.get('orchestrationProtocol'), '2');
     assert.equal(url.searchParams.get('wsTicket'), 'PRIVATE-TICKET');
+    assert.ok(url.searchParams.get('dpop'));
     const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     connection.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     let buffer = Buffer.alloc(0);

@@ -85,7 +85,9 @@ list should contain a `t3-keep-awake` entry only while the lock is held.
 
 Temporary connection failures retry with a default 1–30 second backoff. A held
 lock is released after the disconnect grace period, which defaults to 30 seconds.
-If T3 changes port or pairing expires, rerun the installer. Authentication or
+The pairing renews itself while the companion runs. If T3 changes port, the
+companion stays stopped for more than 30 days, or an older non-renewing pairing
+expires, rerun the installer. Authentication or
 protocol failures require repair before restarting; they do not retry forever.
 After a T3 upgrade, check connectivity and consult the [compatibility notes](docs/protocol.md).
 

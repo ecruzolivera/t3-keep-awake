@@ -37,10 +37,10 @@ async function fixture(t, { active = false, confirm = false, connected = true } 
       if (command === '/mock/journalctl') return { code: 0, stdout: JSON.stringify({ MESSAGE: connected ? 'T3 shell snapshot synchronized.' : 'Local T3 connection failed; retrying.' }) };
       return { code: 0, stdout: '' };
     },
-    getDescriptor: async () => ({ environmentId: 'local' }), verify: async () => {},
+    getDescriptor: async () => ({ environmentId: 'local' }), verify: async () => {}, refresh: async (server, credential) => credential,
     exchange: async (server, bootstrap) => {
       assert.equal(bootstrap, 'PRIVATE-BOOTSTRAP'); pairings++;
-      return { server, accessToken: 'PRIVATE-ACCESS', environmentId: 'local', expiresAt: Date.now() + 100000 };
+      return { server, accessToken: 'PRIVATE-ACCESS', environmentId: 'local', expiresAt: Date.now() + 100000, dpopKey: { d: 'PRIVATE-KEY' } };
     },
     prompts: { interactive: true, question: async () => assert.fail('server already supplied'),
       secret: async message => { assert.equal(message, 'Paste the pairing code (hidden): '); secrets++; return 'PRIVATE-BOOTSTRAP'; }, confirm: async () => { confirmations++; return confirm; } },

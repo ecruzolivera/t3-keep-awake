@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pair, socketUrl, verifySession, requestJson } from '../lib/auth.mjs';
+import { pair, socketUrl, verifySession, requestJson, freshCredential, createDpopKey } from '../lib/auth.mjs';
+import { checkProof } from './fixtures.mjs';
 import { safeError } from '../lib/errors.mjs';
 const server = 'http://127.0.0.1:12345';
 const environment = { environmentId: 'env', platform: { os: 'linux' }, orchestrationProtocolVersion: 2, serverVersion: '0.1.7' };
-const token = { token_type: 'Bearer', access_token: 'PRIVATE-TOKEN', expires_in: 1000, scope: 'orchestration:read' };
+const token = { token_type: 'DPoP', access_token: 'PRIVATE-TOKEN', expires_in: 1000, scope: 'orchestration:read' };
 const credential = { accessToken: 'PRIVATE-TOKEN', expiresAt: Date.now() + 100000 };
 const response = (value, status = 200) => new Response(JSON.stringify(value), { status });
 
@@ -16,7 +17,11 @@ test('pair requests narrow scope, consumes bootstrap once, verifies effective pe
   assert.equal(value.accessToken, token.access_token);
   assert.equal(calls[1].options.body.get('scope'), 'orchestration:read');
   assert.equal(calls[1].options.body.get('subject_token'), 'PRIVATE-BOOTSTRAP');
-  assert.equal(calls[1].options.headers.dpop, undefined);
+  assert.ok(checkProof(calls[1].options.headers.DPoP, { method: 'POST', url: `${server}/oauth/token` }));
+  assert.equal(calls[1].options.headers.Authorization, undefined);
+  assert.equal(calls[2].options.headers.Authorization, 'DPoP PRIVATE-TOKEN');
+  assert.ok(checkProof(calls[2].options.headers.DPoP, { method: 'GET', url: `${server}/api/auth/session`, accessToken: 'PRIVATE-TOKEN' }));
+  assert.equal(typeof value.dpopKey.d, 'string');
   assert.equal(calls[1].options.redirect, 'error');
   assert.equal(JSON.stringify(value).includes('PRIVATE-BOOTSTRAP'), false);
 });
@@ -43,7 +48,26 @@ test('RPC ticket audience endpoint falls back only on 404; URL carries protocol 
   assert.equal(url.searchParams.get('orchestrationProtocol'), '2');
   assert.equal(url.searchParams.get('wsTicket'), 'PRIVATE-TICKET');
 });
-test('reject DPoP tokens rather than misusing them as Bearer', async () => {
-  const results = [environment, { ...token, token_type: 'DPoP' }];
+test('reject Bearer tokens when a proof-bound token was requested', async () => {
+  const results = [environment, { ...token, token_type: 'Bearer' }];
   await assert.rejects(pair(server, 'secret', { fetchImpl: async () => response(results.shift()) }), { code: 'protocol' });
+});
+test('DPoP credentials renew shortly before expiry, keep their key, and bind the socket upgrade', async () => {
+  const dpopKey = createDpopKey();
+  const live = { ...credential, dpopKey, expiresAt: Date.now() + 3600000 };
+  assert.equal(await freshCredential(server, live, { fetchImpl: async () => assert.fail('not due') }), live);
+  const calls = [];
+  const renewed = await freshCredential(server, { ...live, expiresAt: 0 }, { fetchImpl: async (url, options) => {
+    calls.push(options); return response({ ...token, access_token: 'PRIVATE-RENEWED', expires_in: 3600 });
+  } });
+  assert.equal(renewed.accessToken, 'PRIVATE-RENEWED'); assert.equal(renewed.dpopKey, dpopKey); assert.ok(renewed.expiresAt > Date.now() + 3500000);
+  assert.equal(calls[0].body.get('subject_token'), 'PRIVATE-TOKEN');
+  assert.equal(calls[0].body.get('subject_token_type'), 'urn:ietf:params:oauth:token-type:access_token');
+  assert.equal(calls[0].headers.Authorization, undefined);
+  assert.ok(checkProof(calls[0].headers.DPoP, { method: 'POST', url: `${server}/oauth/token` }));
+  const url = await socketUrl(server, live, { fetchImpl: async (target, options) => {
+    assert.ok(checkProof(options.headers.DPoP, { method: 'POST', url: `${server}/api/auth/websocket-ticket/rpc`, accessToken: 'PRIVATE-TOKEN' }));
+    return response({ ticket: 'PRIVATE-TICKET', expiresAt: new Date(Date.now() + 60000).toISOString() });
+  } });
+  assert.ok(checkProof(url.searchParams.get('dpop'), { method: 'GET', url: `${server}/ws`, accessToken: 'PRIVATE-TICKET' }));
 });

@@ -34,15 +34,23 @@ refer to the inspected commit; no generated SDK or private database is used.
    `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, bootstrap
    `subject_token`, `subject_token_type=urn:t3:params:oauth:token-type:environment-bootstrap`,
    `requested_token_type=urn:ietf:params:oauth:token-type:access_token`,
-   `scope=orchestration:read`. No DPoP proof is supplied, which current source
-   handles as Bearer issuance. Unsupported token types are rejected.
+   `scope=orchestration:read`, with an RFC 9449 `DPoP` proof (ES256, P-256 key
+   generated at pairing). T3 then issues a one-hour DPoP token whose session
+   renews; Bearer tokens die after 30 days. Other token types are rejected.
 3. Require exactly `orchestration:read` in token scope and effective permissions
-   from `GET /api/auth/session`, using `Authorization: Bearer …`. Prefer the
-   `permissions` field over legacy compatibility `scopes` when present. Persist
-   the resulting token with expiry, never the bootstrap or pairing URL.
-4. POST `/api/auth/websocket-ticket/rpc` with Bearer authorization. On **404 only**,
+   from `GET /api/auth/session`, using `Authorization: DPoP …` plus a proof bound
+   to the token (`ath`). Prefer the `permissions` field over legacy compatibility
+   `scopes` when present. Persist the token, expiry and private key, never the
+   bootstrap or pairing URL.
+4. POST `/api/auth/websocket-ticket/rpc` with DPoP authorization. On **404 only**,
    fall back to `/api/auth/websocket-ticket` (official client compatibility path).
-5. Connect `/ws?orchestrationProtocol=2&wsTicket=…`, keeping its URL out of logs.
+5. Connect `/ws?orchestrationProtocol=2&wsTicket=…&dpop=…`, where the proof names
+   `GET http://host/ws` and binds the ticket. Keep the URL out of logs.
+   Ten minutes before expiry, also while connected, renew by POSTing
+   `/oauth/token` with the access token as `subject_token`
+   (`subject_token_type=urn:ietf:params:oauth:token-type:access_token`) and a
+   proof; T3 accepts an expired token while the session is within its 30-day
+   window, which each renewal extends. The renewed token is persisted.
    HTTP requests also carry `x-t3-orchestration-protocol: 2`. Redirects are denied.
 6. Send:
 
