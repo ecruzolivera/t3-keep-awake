@@ -14,7 +14,7 @@ Run as your normal user, without sudo:
 
 ```sh
 npx --yes \
-  --package=https://github.com/ecruzolivera/t3-keep-awake/releases/download/v0.4.1/t3-keep-awake-0.4.1.tgz \
+  --package=https://github.com/ecruzolivera/t3-keep-awake/releases/download/v0.5.0/t3-keep-awake-0.5.0.tgz \
   t3-keep-awake install
 ```
 
