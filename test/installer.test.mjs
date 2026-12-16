@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, mkdir, readFile, writeFile, rm, stat, chmod } from 'node:fs/promises';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { install, installLayout } from '../lib/installer.mjs';
 import { paths, readPrivate, writePrivate } from '../lib/config.mjs';
 import { processIdentity } from '../lib/runtime.mjs';
+import { writableOnlyByYou } from '../lib/managed-files.mjs';
 
 async function fixture(t, { active = false, confirm = false, connected = true } = {}) {
   const temp = await mkdtemp(join(tmpdir(), 't3-awake-install-'));
@@ -138,6 +139,24 @@ test('unmanaged launcher conflicts fail before pairing or activation', async t =
   assert.equal(f.metrics().pairings, 0);
   assert.equal(f.calls.length, 0);
   assert.equal(await readFile(f.layout.launcher, 'utf8'), '#!/bin/sh\necho custom\n');
+});
+test('group-writable directories are accepted only when the group is your private group (umask 002)', async t => {
+  const temp = await mkdtemp(join(tmpdir(), 't3-awake-group-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const dir = join(temp, 'bin'); await mkdir(dir); await chmod(dir, 0o775);
+  const info = await stat(dir);
+  const name = userInfo().username;
+  const groups = join(temp, 'group');
+  const check = async content => { await writeFile(groups, content); return writableOnlyByYou(info, groups); };
+  assert.equal(await check(`root:x:0:\n${name}:x:${info.gid}:\n`), true);
+  assert.equal(await check(`${name}:x:${info.gid}:someone\n`), false);
+  assert.equal(await check(`staff:x:${info.gid}:${name}\n`), false);
+  assert.equal(await check(''), false);
+  await writeFile(groups, `${name}:x:${info.gid}:\n`);
+  await chmod(dir, 0o755);
+  assert.equal(await writableOnlyByYou(await stat(dir), join(temp, 'missing')), true);
+  await chmod(dir, 0o777);
+  assert.equal(await writableOnlyByYou(await stat(dir), groups), false, 'world-writable is never accepted');
 });
 test('failed unit validation never consumes pairing input or activates', async t => {
   const f = await fixture(t);
