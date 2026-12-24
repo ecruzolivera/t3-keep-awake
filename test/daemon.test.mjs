@@ -102,3 +102,29 @@ test('daemon renews DPoP tokens before connecting and while connected, persistin
   assert.deepEqual(saved.slice(0, 2), ['renewed-1', 'renewed-2']);
   assert.equal(context.logs.some(line => line.includes('Pairing expired')), false);
 });
+test('failed status and credential writes do not stop inhibition', async t => {
+  const start = FakeSocket.instances.length;
+  const full = async () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
+  const context = setup(t, {
+    credential: { environmentId: 'env', dpopKey: { d: 'key' }, accessToken: 'expired', expiresAt: 0 },
+    refresh: async (server, value) => value.expiresAt > Date.now() ? value : { ...value, accessToken: 'renewed', expiresAt: Date.now() + 60000 },
+    status: full, saveCredential: full,
+  });
+  await until(() => FakeSocket.instances.length > start);
+  FakeSocket.instances.at(-1).receive(chunk([snapshot([thread('a', { status: 'running' })]), synchronized]));
+  await until(() => context.inhibitor.active);
+  await delay(20);
+  assert.equal(context.inhibitor.active, true);
+  assert.equal(context.logs.filter(line => line.includes('daemon status (ENOSPC)')).length, 1);
+  assert.equal(context.logs.filter(line => line.includes('renewed credentials (ENOSPC)')).length, 1);
+  context.aborter.abort(); await context.running;
+});
+test('unsafe credential directory still stops the daemon', async t => {
+  const context = setup(t, {
+    credential: { environmentId: 'env', dpopKey: { d: 'key' }, accessToken: 'expired', expiresAt: 0 },
+    refresh: async (server, value) => ({ ...value, accessToken: 'renewed', expiresAt: Date.now() + 60000 }),
+    saveCredential: async () => { throw new AppError('permissions', 'Synthetic unsafe directory', true); },
+  });
+  await assert.rejects(context.running, { code: 'permissions', fatal: true });
+  assert.equal(context.inhibitor.active, false);
+});
