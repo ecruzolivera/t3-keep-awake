@@ -130,6 +130,13 @@ test('no-start bypasses activation prompt, while expired auth prompts for a fres
   assert.equal(f.metrics().pairings, 2);
   assert.equal(f.calls.some(call => call.includes('enable')), false);
 });
+test('yes activates without a terminal or confirmation', async t => {
+  const f = await fixture(t);
+  await install({ ...f.options, noStart: true });
+  const result = await install({ ...f.options, yes: true, prompts: { ...f.options.prompts, interactive: false } });
+  assert.equal(result.activated, true);
+  assert.equal(f.metrics().confirmations, 0);
+});
 test('unmanaged launcher conflicts fail before pairing or activation', async t => {
   const f = await fixture(t);
   await mkdir(join(f.home, '.local/bin'), { recursive: true });

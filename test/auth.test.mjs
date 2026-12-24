@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pair, socketUrl, verifySession, requestJson, freshCredential, createDpopKey } from '../lib/auth.mjs';
 import { checkProof } from './fixtures.mjs';
-import { safeError } from '../lib/errors.mjs';
+import { safeError, errorCode } from '../lib/errors.mjs';
 const server = 'http://127.0.0.1:12345';
 const environment = { environmentId: 'env', platform: { os: 'linux' }, orchestrationProtocolVersion: 2, serverVersion: '0.1.7' };
 const token = { token_type: 'DPoP', access_token: 'PRIVATE-TOKEN', expires_in: 1000, scope: 'orchestration:read' };
@@ -70,4 +70,11 @@ test('DPoP credentials renew shortly before expiry, keep their key, and bind the
     return response({ ticket: 'PRIVATE-TICKET', expiresAt: new Date(Date.now() + 60000).toISOString() });
   } });
   assert.ok(checkProof(url.searchParams.get('dpop'), { method: 'GET', url: `${server}/ws`, accessToken: 'PRIVATE-TICKET' }));
+});
+test('unexpected errors expose only well-formed codes', () => {
+  const error = Object.assign(new Error('PRIVATE'), { code: 'ENOSPC' });
+  assert.match(safeError(error), /\(ENOSPC\)/);
+  assert.equal(safeError(error).includes('PRIVATE'), false);
+  assert.equal(errorCode({ code: 'http://PRIVATE' }), 'unknown');
+  assert.equal(errorCode(undefined), 'unknown');
 });

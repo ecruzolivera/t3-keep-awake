@@ -105,9 +105,18 @@ test('installed-style CLI pairs, observes real HTTP/WebSocket traffic, writes pr
   assert.equal(working.held, false); assert.equal(working.observing, true);
   socket.write(textFrame(chunk([update(thread('work', { status: 'completed' }), 2)])));
   await waitFor(status => status.activeThreads === 0 && status.sequence === 2);
+  const cliStatus = async () => {
+    const child = spawn(process.execPath, [cli, 'status'], { env });
+    let output = ''; child.stdout.on('data', bytes => { output += bytes; });
+    await once(child, 'close');
+    return JSON.parse(output);
+  };
+  assert.equal((await cliStatus()).stale, false);
   const stopped = once(observing, 'exit'); observing.kill('SIGTERM');
   const [stopExit] = await stopped; assert.equal(stopExit, 0, logs);
   assert.equal((await readStatus()).connected, false);
+  await writeFile(join(temp, 'state/t3-keep-awake/status.json'), JSON.stringify({ ...await readStatus(), updatedAt: '2000-01-01T00:00:00Z' }));
+  assert.equal((await cliStatus()).stale, true);
   assert.ok(rpc.some(value => value._tag === 'Ack'));
   assert.ok(requests.includes('/oauth/token'));
   assert.equal(logs.includes('PRIVATE-'), false);

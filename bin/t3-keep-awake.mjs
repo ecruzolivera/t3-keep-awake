@@ -18,8 +18,9 @@ import { installIndicator } from '../lib/indicator.mjs';
 process.umask(0o077);
 const HELP = `t3-keep-awake (Linux, Node >=24)
 
-  install [--server ORIGIN] [--credential-file FILE] [--no-start]
+  install [--server ORIGIN] [--credential-file FILE] [--no-start | --yes]
                          Autodetect T3; guided user installation and activation
+                         --yes starts or restarts the service without asking
   pair --server http://127.0.0.1:PORT --credential-file /private/file
   run [--observe]         Supervise local work (observe never inhibits sleep)
   status                 Show private, redacted daemon status
@@ -31,7 +32,7 @@ const HELP = `t3-keep-awake (Linux, Node >=24)
 Installation asks you to paste the pairing code without echoing it.
 Never pass codes as arguments. For --credential-file, use an owned mode 0600 file.
 Configuration and credentials use XDG_CONFIG_HOME/t3-keep-awake.
-Only 'install' installs a service; it asks before enabling/starting it.
+Only 'install' installs a service; it asks before enabling/starting it unless --yes is supplied.
 'run' acquires real sleep inhibitors unless --observe is supplied.
 See README for activation and limitations.
 `;
@@ -39,19 +40,20 @@ See README for activation and limitations.
 async function main() {
   const { values, positionals } = parseArgs({ options: {
     server: { type: 'string' }, 'credential-file': { type: 'string' }, observe: { type: 'boolean' }, help: { type: 'boolean' },
-    'no-start': { type: 'boolean' }, version: { type: 'boolean' },
+    'no-start': { type: 'boolean' }, yes: { type: 'boolean' }, version: { type: 'boolean' },
   }, allowPositionals: true });
   if (values.version) { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); return; }
   const command = values.help ? 'help' : positionals[0] ?? 'help';
   if (positionals.length > 1) throw new AppError('usage', 'Unexpected arguments; run help.', true);
   if (command === 'help') { console.log(HELP); return; }
-  const allowed = { install: ['server', 'credential-file', 'no-start'], pair: ['server', 'credential-file'], run: ['observe'], diagnose: ['server'], status: [], 'service-unit': [], 'install-indicator': [] };
+  const allowed = { install: ['server', 'credential-file', 'no-start', 'yes'], pair: ['server', 'credential-file'], run: ['observe'], diagnose: ['server'], status: [], 'service-unit': [], 'install-indicator': [] };
   for (const key of Object.keys(values)) if (!allowed[command]?.includes(key)) throw new AppError('usage', 'Option is not supported by this command; run help.', true);
+  if (values.yes && values['no-start']) throw new AppError('usage', 'Choose either --yes or --no-start.', true);
   if (platform() !== 'linux' || /microsoft/i.test(release())) throw new AppError('platform', 'Only native Linux is supported; WSL is outside this release.', true);
   const p = paths();
   switch (command) {
     case 'install-indicator': await installIndicator(); break;
-    case 'install': await install({ server: values.server, credentialFile: values['credential-file'], noStart: values['no-start'] }); break;
+    case 'install': await install({ server: values.server, credentialFile: values['credential-file'], noStart: values['no-start'], yes: values.yes }); break;
     case 'pair': {
       if (!values.server || !values['credential-file']) throw new AppError('usage', 'pair requires --server and --credential-file. Run help.', true);
       const server = localServer(values.server);
@@ -100,6 +102,8 @@ async function main() {
         connected: live && value?.connected === true, observing: live && value?.observing === true,
         activeThreads: live ? value.activeThreads : 0, lastError: value?.lastError ?? null,
         threadStates: live ? value.threadStates ?? null : null,
+        // The running daemon rewrites status every 500 ms; five seconds matches the DMS indicator.
+        stale: !!value && !(Date.now() - Date.parse(value.updatedAt) <= 5000),
         updatedAt: value?.updatedAt ?? null }, null, 2));
       break;
     }

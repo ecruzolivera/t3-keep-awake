@@ -160,11 +160,15 @@ QtObject {
 }`);
   const statusPath = join(root, 'status.json');
   const publish = async data => { await writeFile(statusPath + '.new', JSON.stringify(data)); await rename(statusPath + '.new', statusPath); };
-  await publish(value({ activeThreads: 1, held: true, threadStates: counts({ working: 1 }) }));
+  // Republish like the daemon does, so slow Quickshell startup cannot make the status stale.
+  let live = { activeThreads: 1, held: true, threadStates: counts({ working: 1 }) };
+  let pending = publish(value(live));
+  const publisher = setInterval(() => { pending = pending.then(() => live && publish(value(live))); }, 50);
+  t.after(() => clearInterval(publisher));
   await writeFile(join(root, 'shell.qml'), `import QtQuick\nimport Quickshell\nItem { T3Monitor { statusPath: ${JSON.stringify(statusPath)}; refreshMs: 30; staleMs: 400; onSnapshotChanged: console.log("T3_STATE:"+JSON.stringify(snapshot)) } Timer { interval: 3500; running: true; onTriggered: Qt.quit() } }`);
   const process = spawn('/usr/bin/qs', ['--no-color', '-p', join(root, 'shell.qml')], { env: { ...globalThis.process.env, QML_IMPORT_PATH: root, QT_QPA_PLATFORM: 'offscreen', QT_LOGGING_RULES: 'qml.debug=true' }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => process.kill('SIGTERM'));
-  let output = ''; let step = 0; let pending = Promise.resolve(); let buffered = '';
+  let output = ''; let step = 0; let buffered = '';
   const receive = bytes => {
     output += bytes;
     buffered += bytes.toString();
@@ -172,15 +176,15 @@ QtObject {
     for (const line of lines) {
       const at = line.indexOf('T3_STATE:'); if (at === -1) continue;
       let state; try { state = JSON.parse(line.slice(at + 9)); } catch { continue; }
-      if (step === 0 && state.state === 'working') { step++; pending = pending.then(() => publish(value({ threadStates: counts({ blocked: 1 }) }))); }
-      else if (step === 1 && state.state === 'blocked') { step++; pending = pending.then(() => unlink(statusPath)); }
-      else if (step === 2 && state.label === 'Companion is stopped or unavailable') { step++; pending = pending.then(() => publish(value({ threadStates: counts({ done: 1 }) }))); }
-      else if (step === 3 && state.state === 'done') step++;
+      if (step === 0 && state.state === 'working') { step++; live = { threadStates: counts({ blocked: 1 }) }; }
+      else if (step === 1 && state.state === 'blocked') { step++; live = null; pending = pending.then(() => unlink(statusPath)); }
+      else if (step === 2 && state.label === 'Companion is stopped or unavailable') { step++; live = { threadStates: counts({ done: 1 }) }; }
+      else if (step === 3 && state.state === 'done') { step++; live = null; }
       else if (step === 4 && state.label === 'Companion status is stale') { step++; process.kill('SIGTERM'); }
     }
   };
   process.stdout.on('data', receive); process.stderr.on('data', receive);
-  await once(process, 'exit'); await pending;
+  await once(process, 'exit'); clearInterval(publisher); await pending;
   assert.equal(step, 5, output);
   assert.equal((output.match(/T3_IDLE_PAUSED/g) ?? []).length, 1, output);
   assert.equal((output.match(/T3_IDLE_RESUMED/g) ?? []).length, 1, output);

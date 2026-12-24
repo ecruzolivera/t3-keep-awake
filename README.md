@@ -29,6 +29,7 @@ Confirm the final prompt to enable and start the service. The installer checks
 T3 connectivity and shows the startup journal. If connection is not confirmed
 within five seconds, it reports failure and leaves the service enabled to retry.
 Declining leaves a fresh installation stopped or an existing service unchanged.
+Use `install --yes` to start or restart the service without the prompt.
 
 The CLI is installed at `~/.local/bin/t3-keep-awake`. If that directory is not in
 your PATH, use the full path or add it to your PATH.
@@ -82,6 +83,8 @@ systemd-inhibit --list --no-pager
 While work runs, status should show `running: true`, `connected: true`, and
 `held: true`. An idle companion normally reports `held: false`. The inhibitor
 list should contain a `t3-keep-awake` entry only while the lock is held.
+`stale: true` means the status is over five seconds old: the companion is stopped
+or cannot write its status file, so trust the inhibitor list and journal instead.
 
 Temporary connection failures retry with a default 1–30 second backoff. A held
 lock is released after the disconnect grace period, which defaults to 30 seconds.
